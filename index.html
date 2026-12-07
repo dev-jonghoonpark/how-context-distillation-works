@@ -470,8 +470,10 @@ function $(s){return document.querySelector(s);}
 function $$(s){return Array.prototype.slice.call(document.querySelectorAll(s));}
 var cssCache={};
 function cv(n){if(!cssCache[n])cssCache[n]=getComputedStyle(document.documentElement).getPropertyValue(n).trim();return cssCache[n];}
-function setup(c){var dpr=window.devicePixelRatio||1,w=c.clientWidth,h=+c.getAttribute('height');
-  c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.height=h+'px';var g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);return {g:g,w:w,h:h};}
+/* 캔버스 버퍼는 크기가 바뀔 때만 다시 잡는다 (매번 다시 잡으면 모바일 Safari가 메모리 한도로 탭을 죽인다) */
+function setup(c){var dpr=Math.min(2,window.devicePixelRatio||1),w=c.clientWidth,h=+c.getAttribute('height'),W=Math.round(w*dpr),H=Math.round(h*dpr),g=c.getContext('2d');
+  if(c.width!==W||c.height!==H){c.width=W;c.height=H;c.style.height=h+'px';}
+  g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);g.setTransform(dpr,0,0,dpr,0,0);return {g:g,w:w,h:h};}
 function fmt(n){return n.toLocaleString('ko-KR');}
 function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 var FONT='system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif';
@@ -542,10 +544,13 @@ function makeTargets(idx){var m=$('#d3m').value,k=+$('#d3k').value,N=+$('#d3n').
 function studentP(Wm,i){var z=logits(B,PHI[i]),d=logits(Wm,PHI[i]);return softmax(z.map(function(v,j){return v+d[j];}));}
 function zeros(){var a=[];for(var v=0;v<V;v++)a.push(new Array(F).fill(0));return a;}
 function evalKL(Wm,idx){var s=0;idx.forEach(function(i){s+=KL(TEACH[i],studentP(Wm,i));});return s/idx.length;}
-function record(){var tr=trainSet();st.hist.push([evalKL(st.W,tr),evalKL(st.W,TEST),KL(TEACH[14],studentP(st.W,14))]);}
-function reset(){st.W=zeros();st.step=0;st.hist=[];st.m=zeros();st.v=zeros();record();d3draw();d3bars();}
-function train(steps){var idx=trainSet(),T=makeTargets(idx),lr=0.05,b1=.9,b2=.999;
-  for(var s=0;s<steps;s++){var G=zeros();
+/* 학습 설정(증류 데이터·목표 분포)은 reset 때 한 번만 고정한다. 실행 중 조작하면 실행을 멈추고 새 설정으로 초기화한다. */
+var MAXSTEP=400,run=0;
+function record(){st.hist.push([evalKL(st.W,st.idx),evalKL(st.W,TEST),KL(TEACH[14],studentP(st.W,14))]);}
+function stopRun(){run++;st.running=false;$('#d3go').disabled=false;}
+function reset(){stopRun();st.idx=trainSet();st.T=makeTargets(st.idx);st.W=zeros();st.step=0;st.hist=[];st.m=zeros();st.v=zeros();record();scheduleDraw();}
+function train(steps){var idx=st.idx,T=st.T,lr=0.05,b1=.9,b2=.999;
+  for(var s=0;s<steps&&st.step<MAXSTEP;s++){var G=zeros();
     idx.forEach(function(i,n){var p=studentP(st.W,i),t=T[n],f=PHI[i],gz=new Array(V);
       if(t.type==='soft'){for(var j=0;j<V;j++)gz[j]=p[j]-t.q[j];}
       else{var pr=0;for(j=0;j<V;j++)if(!t.top[j])pr+=p[j];pr=Math.max(pr,1e-12);
@@ -554,6 +559,9 @@ function train(steps){var idx=trainSet(),T=makeTargets(idx),lr=0.05,b1=.9,b2=.99
     st.step++;for(var v=0;v<V;v++)for(var k=0;k<F;k++){var gg=G[v][k];st.m[v][k]=b1*st.m[v][k]+(1-b1)*gg;st.v[v][k]=b2*st.v[v][k]+(1-b2)*gg*gg;
       var mh=st.m[v][k]/(1-Math.pow(b1,st.step)),vh=st.v[v][k]/(1-Math.pow(b2,st.step));st.W[v][k]-=lr*mh/(Math.sqrt(vh)+1e-8);}
     record();}}
+/* 그리기는 프레임당 최대 한 번으로 모은다 */
+var drawPending=false;
+function scheduleDraw(){if(drawPending)return;drawPending=true;requestAnimationFrame(function(){drawPending=false;d3draw();d3bars();});}
 function d3draw(){var r=setup($('#d3cv')),g=r.g,w=r.w,h=r.h,L=48,R=10,T=10,Bm=26,pw=w-L-R,ph=h-T-Bm;
   var ymin=-4,ymax=1;function Y(v){var l=Math.log10(Math.max(v,1e-4));return T+ph*(1-(l-ymin)/(ymax-ymin));}function X(s){return L+pw*s/400;}
   g.font='11px '+FONT;g.textBaseline='middle';g.textAlign='right';
@@ -565,21 +573,30 @@ function d3draw(){var r=setup($('#d3cv')),g=r.g,w=r.w,h=r.h,L=48,R=10,T=10,Bm=26
   var last=st.hist[st.hist.length-1];$('#d3o0').textContent=st.step;
   if(last){$('#d3o1').textContent=last[0].toFixed(4);$('#d3o2').textContent=last[1].toFixed(4);$('#d3o3').textContent=last[2].toFixed(4);}
 }
-function d3bars(){var i=+$('#d3x').value,b=BASEP[i],t=TEACH[i],s=studentP(st.W,i),h='';
-  for(var j=0;j<V;j++){h+='<div class="pb"><div class="pbl">'+TS[j]+'</div><div class="pbb">'+
-    [[b[j],'--axis'],[t[j],'--s1'],[s[j],'--s2']].map(function(a){return '<div class="pbr"><i style="width:'+(a[0]*100).toFixed(1)+'%;background:var('+a[1]+')"></i><span>'+(a[0]*100).toFixed(1)+'%</span></div>';}).join('')+'</div></div>';}
-  $('#d3bars').innerHTML=h;}
+/* 막대 DOM은 한 번만 만들고, 이후에는 폭과 숫자만 고친다 */
+var barEls=null;
+function d3bars(){var i=+$('#d3x').value,b=BASEP[i],t=TEACH[i],s=studentP(st.W,i);
+  if(!barEls){var h='';for(var j=0;j<V;j++){h+='<div class="pb"><div class="pbl">'+TS[j]+'</div><div class="pbb">'+
+    ['--axis','--s1','--s2'].map(function(c){return '<div class="pbr"><i style="background:var('+c+')"></i><span></span></div>';}).join('')+'</div></div>';}
+    $('#d3bars').innerHTML=h;barEls=$$('#d3bars .pbr');}
+  for(var j=0;j<V;j++){var vs=[b[j],t[j],s[j]];for(var k=0;k<3;k++){var el=barEls[j*3+k],txt=(vs[k]*100).toFixed(1)+'%';
+    if(el.lastChild.textContent!==txt){el.firstChild.style.width=txt;el.lastChild.textContent=txt;}}}}
 (function(){var o='';CATS.forEach(function(c,ci){o+='<optgroup label="'+c+'">';MSG.forEach(function(m,i){if(m[0]===ci)o+='<option value="'+i+'">'+(TEST.indexOf(i)>=0?'☆ ':'')+m[1]+'</option>';});o+='</optgroup>';});
   $('#d3x').innerHTML=o;$('#d3x').value='14';})();
 function syncCtl(){var m=$('#d3m').value;$('#d3kbox').style.display=m==='topk'?'':'none';$('#d3nbox').style.display=m==='samp'?'':'none';
   $('#d3kv').textContent=$('#d3k').value;$('#d3nv').textContent=$('#d3n').value;}
-['#d3m','#d3d','#d3k','#d3n'].forEach(function(s){$(s).addEventListener('input',function(){syncCtl();if(!st.running)reset();});});
-$('#d3x').addEventListener('change',d3bars);
-$('#d3reset').addEventListener('click',function(){if(!st.running)reset();});
-$('#d3keep').addEventListener('click',function(){if(st.hist.length>1){st.kept.push(st.hist.slice());d3draw();}});
-$('#d3clear').addEventListener('click',function(){st.kept=[];d3draw();});
-$('#d3go').addEventListener('click',function(){if(st.running)return;reset();st.running=true;$('#d3go').disabled=true;
-  (function tick(){train(8);d3draw();d3bars();if(st.step<400)requestAnimationFrame(tick);else{st.running=false;$('#d3go').disabled=false;}})();});
+['#d3m','#d3d','#d3k','#d3n'].forEach(function(s){$(s).addEventListener('input',function(){syncCtl();reset();});});
+$('#d3x').addEventListener('change',scheduleDraw);
+$('#d3reset').addEventListener('click',reset);
+$('#d3keep').addEventListener('click',function(){if(st.hist.length>1&&st.kept.length<8){st.kept.push(st.hist.slice());scheduleDraw();}});
+$('#d3clear').addEventListener('click',function(){st.kept=[];scheduleDraw();});
+$('#d3go').addEventListener('click',function(){if(st.running)return;reset();var my=run;st.running=true;$('#d3go').disabled=true;
+  var lastDraw=0;
+  (function tick(now){if(my!==run)return;var t0=performance.now();
+    do{train(1);}while(st.step<MAXSTEP&&performance.now()-t0<8);
+    var done=st.step>=MAXSTEP;
+    if(done||t0-lastDraw>33){lastDraw=t0;d3draw();d3bars();}
+    if(!done)requestAnimationFrame(tick);else stopRun();})();});
 syncCtl();
 
 /* ══════ 6. 스크래치패드 증류 스테퍼 ══════ */
