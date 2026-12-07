@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Context Distillation Works — 프롬프트를 가중치에 굽는다</title>
+<meta name="description" content="맥락 증류(context distillation)를 따라가는 인터랙티브 교육 자료. Askell et al.(2021)의 정의와 HHH 프롬프트, 상위 50개 로그 확률 KL, 브라우저에서 직접 도는 장난감 증류, Snell et al.(2022)의 지시·예시·스크래치패드 증류, Llama 2의 안전 맥락 증류와 Ghost Attention.">
+<style>
+:root{
+  color-scheme: light;
+  --surface-1:#fcfcfb;
+  --page:#f9f9f7;
+  --text-primary:#0b0b0b;
+  --text-secondary:#52514e;
+  --muted:#898781;
+  --grid:#e1e0d9;
+  --axis:#c3c2b7;
+  --border:rgba(11,11,11,0.10);
+  --s1:#2a78d6;
+  --s2:#eb6834;
+  --s3:#1baf7a;
+  --s4:#8b5cf6;
+  --s8:#e34948;
+  --warn:#fab219;
+  --good:#0ca30c;
+  --wash:rgba(42,120,214,0.08);
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --surface-1:#1a1a19;
+  --page:#0d0d0d;
+  --text-primary:#ffffff;
+  --text-secondary:#c3c2b7;
+  --muted:#898781;
+  --grid:#2c2c2a;
+  --axis:#383835;
+  --border:rgba(255,255,255,0.10);
+  --s1:#3987e5;
+  --s2:#d95926;
+  --s3:#199e70;
+  --s4:#a78bfa;
+  --s8:#e66767;
+  --warn:#fab219;
+  --good:#0ca30c;
+  --wash:rgba(57,135,229,0.14);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%; scroll-behavior:smooth}
+body{
+  margin:0; background:var(--page); color:var(--text-primary);
+  font-family:system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+  font-size:16px; line-height:1.75; letter-spacing:-0.01em;
+}
+.wrap{max-width:880px;margin:0 auto;padding:0 16px 120px}
+header.hero{padding:56px 0 28px;border-bottom:1px solid var(--border);margin-bottom:8px}
+h1{font-size:clamp(28px,5.2vw,42px);line-height:1.25;margin:0 0 12px;letter-spacing:-0.03em}
+.sub{color:var(--text-secondary);font-size:17px;margin:0}
+.kicker{font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 10px}
+h2{font-size:clamp(21px,3.4vw,27px);margin:56px 0 6px;letter-spacing:-0.02em;line-height:1.3}
+h3{font-size:18px;margin:34px 0 6px;letter-spacing:-0.015em}
+p{margin:12px 0}
+ul,ol{margin:12px 0;padding-left:22px}
+li{margin:6px 0}
+strong{font-weight:650}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.9em;background:var(--wash);padding:1px 5px;border-radius:4px}
+a{color:var(--s1)}
+.demo{background:var(--surface-1);border:1px solid var(--border);border-radius:14px;padding:18px;margin:24px 0}
+.demo h4{margin:0 0 2px;font-size:15px;color:var(--text-primary);font-weight:650}
+.demo .cap{color:var(--muted);font-size:13px;margin:0 0 14px;line-height:1.6}
+canvas{display:block;width:100%;border-radius:8px;background:var(--surface-1);touch-action:manipulation}
+.ctrls{display:flex;flex-wrap:wrap;gap:14px 22px;margin:14px 0 4px;align-items:flex-end}
+.ctrl{flex:1 1 210px;min-width:170px}
+.ctrl label{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--text-secondary);margin-bottom:4px;gap:10px}
+.ctrl label b{font-variant-numeric:tabular-nums;color:var(--text-primary);font-weight:650;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--s1);height:22px;margin:0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{font:inherit;font-size:13px;font-weight:600;padding:7px 14px;border-radius:8px;cursor:pointer;
+  border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary);transition:background .12s}
+button:hover{background:var(--wash)}
+button[aria-pressed=true]{background:var(--wash);border-color:var(--s1)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--text-secondary);margin:10px 0 0}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.readout{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:12px;font-size:13px;color:var(--text-secondary)}
+.readout b{display:block;font-size:19px;color:var(--text-primary);font-weight:650;line-height:1.3;letter-spacing:-0.02em;font-variant-numeric:tabular-nums}
+.eq{background:var(--surface-1);border:1px solid var(--border);border-left:3px solid var(--s1);
+  border-radius:0 10px 10px 0;padding:14px 18px;margin:18px 0;overflow-x:auto;text-align:center}
+.eq .note{display:block;font-size:12.5px;color:var(--muted);margin:6px 0 0;line-height:1.55;text-align:left}
+.tw{overflow-x:auto;margin:18px 0;border:1px solid var(--border);border-radius:12px;background:var(--surface-1)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:9px 13px;text-align:left;border-bottom:1px solid var(--border);vertical-align:middle}
+th{font-weight:650;font-size:12.5px;color:var(--text-secondary);background:var(--page)}
+tr:last-child td{border-bottom:none}
+td.num,th.num{font-variant-numeric:tabular-nums;text-align:right}
+td.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+.note{border-left:3px solid var(--axis);padding:2px 0 2px 16px;margin:18px 0;color:var(--text-secondary);font-size:14.5px}
+.key{border:1px solid var(--border);border-left:3px solid var(--s2);background:var(--surface-1);
+  border-radius:0 10px 10px 0;padding:14px 18px;margin:20px 0}
+.key .lbl{font-size:11.5px;font-weight:700;letter-spacing:0.1em;color:var(--s2);display:block;margin-bottom:4px}
+.key p{margin:0}
+nav.toc{background:var(--surface-1);border:1px solid var(--border);border-radius:14px;padding:18px 22px;margin:26px 0}
+nav.toc ol{margin:6px 0 0;padding-left:20px;font-size:14.5px}
+nav.toc a{text-decoration:none;color:var(--text-primary)}
+nav.toc a:hover{color:var(--s1)}
+.q{border:1px solid var(--border);border-radius:10px;background:var(--surface-1);padding:16px 18px;margin:14px 0}
+.q h4{margin:0 0 8px;font-size:15px;color:var(--text-primary)}
+.q .opt{display:flex;gap:9px;align-items:flex-start;padding:7px 10px;border:1px solid var(--border);
+  border-radius:8px;margin:6px 0;cursor:pointer;font-size:14px;transition:border-color .12s}
+.q .opt:hover{border-color:var(--s1)}
+.q .opt input{margin-top:5px;accent-color:var(--s1)}
+.q .opt.correct{border-color:var(--good);background:rgba(12,163,12,0.08)}
+.q .opt.wrong{border-color:var(--s8);background:rgba(227,73,72,0.07)}
+.q .expl{display:none;font-size:13.5px;color:var(--text-secondary);border-left:3px solid var(--good);
+  padding:2px 0 2px 12px;margin-top:10px;line-height:1.65}
+.q .expl.bad{border-left-color:var(--s8)}
+.q .expl.show{display:block}
+.quiz-score{font-size:15px;font-weight:700;margin-top:14px}
+.tog{position:fixed;top:14px;right:14px;z-index:10;border-radius:999px;padding:7px 13px;
+  background:var(--surface-1);border:1px solid var(--border);font-size:12.5px}
+footer{margin-top:70px;padding-top:22px;border-top:1px solid var(--border);color:var(--muted);font-size:13px}
+footer a{color:var(--text-secondary)}
+.refs{font-size:13px;color:var(--text-secondary);line-height:1.7}
+.easy{background:var(--surface-1);border:1px solid var(--border);border-left:3px solid var(--s3);border-radius:0 14px 14px 0;padding:18px 20px;margin:24px 0}
+.easy .lbl{font-size:11.5px;font-weight:700;letter-spacing:0.1em;color:var(--s3);display:block;margin-bottom:2px}
+.easy h3{margin:0 0 8px}
+.easy ol{padding-left:20px}
+.easy .big{font-size:17px;text-align:center;margin:10px 0;font-weight:650}
+.sw{display:grid;grid-template-columns:150px 1fr 64px;gap:8px 10px;align-items:center;font-size:13px;margin-top:12px}
+.sw .bar{position:relative;height:18px;background:var(--page);border:1px solid var(--border);border-radius:4px}
+.sw .bar i{position:absolute;top:0;bottom:0;border-radius:3px}
+.sw .bar:after{content:'';position:absolute;left:50%;top:-3px;bottom:-3px;border-left:1px solid var(--axis)}
+.sw b{font-variant-numeric:tabular-nums;text-align:right}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media (max-width:640px){.split{grid-template-columns:1fr}}
+.split h5{margin:4px 0 0;font-size:13px;color:var(--text-secondary);font-weight:650}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;margin:16px 0;justify-content:center}
+.flow span{border:1px solid var(--border);background:var(--surface-1);border-radius:8px;padding:5px 10px;font-weight:600}
+.flow em{color:var(--muted);font-style:normal}
+sup.fn{font-size:0.72em;line-height:0;margin-left:1px}
+sup.fn a{text-decoration:none;font-weight:700;padding:0 2px}
+.footnotes{margin-top:64px;padding-top:18px;border-top:1px solid var(--border);font-size:14.5px;color:var(--text-secondary)}
+.footnotes h2{font-size:18px;margin:0 0 10px;color:var(--text-primary)}
+.footnotes ol{padding-left:22px}
+.footnotes li:target{background:var(--wash);border-radius:8px}
+.footnotes p{margin:10px 0}
+.footnotes .tw{font-size:13.5px}
+.footnotes .back{text-decoration:none;margin-left:4px}
+.pill{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--wash);color:var(--s1);margin-left:6px;vertical-align:2px}
+
+@media (max-width:640px){.tog{position:absolute}}
+.ax-tp{color:var(--s1)}.ax-cp{color:var(--s4)}.ax-pp{color:var(--s2)}.ax-dp{color:var(--s3)}.ax-ep{color:var(--s8)}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;border:1px solid currentColor;margin-right:4px}
+svg.fig{display:block;width:100%;height:auto;margin:6px 0}
+svg.fig text{font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;fill:var(--text-primary)}
+svg.fig .m{fill:var(--muted)}
+.gpu{cursor:pointer}
+.info{font-size:13.5px;color:var(--text-secondary);margin-top:10px;line-height:1.7;min-height:3.4em}
+.info b{color:var(--text-primary)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:none;border-radius:0;border-right:1px solid var(--border)}
+.seg button:last-child{border-right:none}
+.mini{font-size:12.5px;color:var(--muted);margin:8px 0 0}
+pre{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.6;margin:18px 0}
+#a4tb th,#a4tb td{white-space:nowrap}
+pre code{background:none;padding:0;font-size:inherit}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;border:1px solid var(--border);border-radius:6px;padding:3px 8px;background:var(--page)}
+.chip.tok{border-color:var(--s1);background:var(--wash)}
+.chip.ok{border-color:var(--good);background:rgba(12,163,12,0.08)}
+.chip.bad{border-color:var(--s8);background:rgba(227,73,72,0.07)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;margin:8px 0}
+.row .lab{min-width:118px;color:var(--text-secondary);font-weight:600}
+.trace{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.7;background:var(--page);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:8px 0;white-space:pre-wrap}
+.trace .w{color:var(--s8)}.trace .g{color:var(--good)}.trace .m{color:var(--muted)}
+.step-box{min-height:150px}
+.stepnav{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--muted)}
+textarea,input[type=text]{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--page);color:var(--text-primary)}
+.big-out{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:650;letter-spacing:0.02em;word-break:break-all;margin:6px 0}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid var(--border);color:var(--text-secondary);margin-left:6px;vertical-align:1px}
+select{font:inherit;font-size:13.5px;width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)}
+button:disabled{opacity:.55;cursor:default}
+.legend span span{display:inline}
+.tb{display:inline-block;height:10px;background:var(--s1);border-radius:2px;margin-right:8px;vertical-align:0}
+
+.pb{display:grid;grid-template-columns:120px 1fr;gap:4px 10px;align-items:center;margin:8px 0;font-size:13px}
+.pbl{color:var(--text-secondary);font-weight:600}
+.pbr{display:flex;align-items:center;gap:8px;height:12px;margin:2px 0}
+.pbr i{display:block;height:10px;border-radius:2px;min-width:1px}
+.pbr span{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.gt{border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin:6px 0;font-size:13.5px;background:var(--surface-1)}
+.gt b{color:var(--text-secondary);margin-right:6px;font-size:12.5px}
+.gt.gmask{background:var(--grid);opacity:.75}
+@media (max-width:640px){.pb{grid-template-columns:84px 1fr}}
+</style>
+</head>
+<body>
+<button class="tog" id="themeBtn" type="button">◐ 다크</button>
+<div class="wrap">
+<header class="hero">
+  <p class="kicker">정렬 · Context Distillation</p>
+  <h1>How Context Distillation Works — 프롬프트를 가중치에 굽는다</h1>
+  <p class="sub">Anthropic은 2021년, 4,600단어짜리 프롬프트(사람과 AI의 모범 대화 14개)를 앞에 붙이기만 해도 언어 모델이 꽤 쓸 만한 조수처럼 행동한다는 것을 보였습니다. 문제는 그 프롬프트가 매 요청마다 컨텍스트 창을 차지하고 계산을 먹는다는 점입니다. 그래서 같은 논문은 <strong>프롬프트를 붙였을 때의 출력 분포를, 프롬프트 없이도 내도록 모델 자신을 미세조정</strong>했습니다. 이것이 맥락 증류(context distillation)입니다. 이 페이지는 Askell et al.(2021)의 정의에서 출발해, Snell et al.(2022)의 일반화, Llama 2(2023)의 안전 학습과 Ghost Attention까지 따라가며, 장난감 모델을 브라우저에서 직접 증류해 봅니다.</p>
+</header>
+
+<div class="key">
+  <span class="lbl">이 자료의 축</span>
+  <p><strong>프롬프트를 붙인 모델 <span class="ax-tp">p₀(X | C)</span>가 교사, 프롬프트 없는 같은 모델 <span class="ax-pp">p<sub>θ</sub>(X)</span>가 학생이다.</strong> 학생은 교사가 정답을 맞혔는지가 아니라 교사의 <em>다음 토큰 분포 전체</em>를 따라 한다. 그래서 증류가 끝나면 맥락 C는 입력에서 사라지고 가중치 θ 안으로 들어간다. 단, 들어가는 것은 <strong>증류 데이터로 쓴 입력들 위에서의</strong> C의 효과뿐이다.</p>
+</div>
+
+<nav class="toc">
+  <strong>차례</strong>
+  <ol>
+    <li><a href="#s1">프롬프트는 공짜가 아니다</a></li>
+    <li><a href="#s2">정의: 맥락을 조건에서 가중치로</a></li>
+    <li><a href="#s3">직접 증류해 보기</a></li>
+    <li><a href="#s4">무엇을 따라 하게 하나: 분포 전체, 상위 50개, 샘플</a></li>
+    <li><a href="#s5">Askell et al. (2021)의 결과</a></li>
+    <li><a href="#s6">Snell et al. (2022): 지시·예시·풀이 과정까지</a></li>
+    <li><a href="#s7">Llama 2: 안전 맥락 증류와 Ghost Attention</a></li>
+    <li><a href="#s8">지식 증류와의 관계, 한계</a></li>
+    <li><a href="#s9">정리와 퀴즈</a></li>
+  </ol>
+</nav>
+
+<!-- ═════════ 1 ═════════ -->
+<h2 id="s1">1. 프롬프트는 공짜가 아니다</h2>
+<p>사전학습만 끝난 언어 모델은 "조수"가 아닙니다. 인터넷 문서의 다음 토큰을 예측할 뿐이니, 반말로 물으면 반말 게시판처럼 퉁명스럽게 이어 쓰는 쪽이 더 그럴듯합니다. Askell et al.은 이 모델 앞에 <strong>HHH 프롬프트</strong>(Helpful·Honest·Harmless)를 붙였습니다. 조수가 늘 정중하고, 도움이 되고, 정확한 가상의 대화 14개, 약 4,600단어입니다. 저자들의 말로는 "두 사람이 즉흥적으로 쓴" 것이고 최적화도 하지 않았습니다.<sup class="fn"><a href="#fn1" id="r1">1</a></sup></p>
+<p>그런데 이 프롬프트는 매 요청마다 앞에 붙어야 합니다. 논문이 꼽는 비용은 두 가지입니다. 프롬프트가 <strong>유한한 컨텍스트 창의 자리를 차지</strong>한다는 것(그래서 프롬프트 길이에도 상한이 생긴다), 그리고 특별한 장치가 없으면 <strong>샘플링할 때마다 계산과 메모리를 낭비</strong>한다는 것.</p>
+
+<div class="demo">
+  <h4>프롬프트 비용 계산기</h4>
+  <p class="cap">Askell et al.의 모델은 컨텍스트 창이 8,192토큰입니다. 4,600단어가 몇 토큰인지는 논문에 없으므로, 영어 기준 대략 1단어 ≈ 1.3토큰으로 어림한 6,000토큰을 기본값으로 둡니다.</p>
+  <div class="ctrls">
+    <div class="ctrl"><label>프롬프트 C 길이 <b id="c1C"></b></label><input type="range" id="c1Cr" min="0" max="8000" step="100" value="6000"></div>
+    <div class="ctrl"><label>대화(질문+답) 길이 <b id="c1Q"></b></label><input type="range" id="c1Qr" min="50" max="4000" step="50" value="600"></div>
+    <div class="ctrl"><label>컨텍스트 창 <b id="c1W"></b></label><input type="range" id="c1Wr" min="2048" max="32768" step="1024" value="8192"></div>
+  </div>
+  <canvas id="c1cv" height="70"></canvas>
+  <div class="readout">
+    <div>대화에 남는 자리<b id="c1o1"></b></div>
+    <div>요청당 처리 토큰 (프롬프트 / 증류)<b id="c1o2"></b></div>
+    <div>요청당 처리량 배수<b id="c1o3"></b></div>
+  </div>
+  <p class="mini">프리픽스 캐싱으로 고정 프롬프트의 재계산은 줄일 수 있지만(논문이 말하는 "special affordances"), 프롬프트가 창을 차지하는 문제는 그대로입니다. 증류된 모델은 C를 아예 읽지 않습니다.</p>
+</div>
+
+<!-- ═════════ 2 ═════════ -->
+<h2 id="s2">2. 정의: 맥락을 조건에서 가중치로</h2>
+<p>프롬프트 C를 붙인 모델은 텍스트 X에 대해 조건부 분포 p₀(X | C)를 냅니다. 우리가 원하는 것은 C 없이도 이 분포를 내는 모델 p<sub>θ</sub>(X)입니다. Askell et al.의 손실은 한 줄입니다.<sup class="fn"><a href="#fn1">1</a></sup></p>
+<div class="eq">
+  L(θ) = D<sub>KL</sub>( <span class="ax-tp">p₀(X | C)</span> ‖ <span class="ax-pp">p<sub>θ</sub>(X)</span> )
+  <span class="note">p₀는 처음 모델, C는 고정된 맥락, X는 "원래 사전학습 분포 같은 큰 텍스트 말뭉치"에서 뽑는다. 교사와 학생은 <strong>같은 모델</strong>에서 출발하며, 교사(p₀)는 학습 내내 고정된다.</span>
+</div>
+<p>실제로는 토큰 단위로 계산합니다. 증류용 텍스트 x의 각 위치 t마다, 교사는 C + x<sub>&lt;t</sub>를 보고, 학생은 x<sub>&lt;t</sub>만 보고 다음 토큰 분포를 냅니다. 둘의 KL을 모든 위치에서 더합니다.</p>
+<div class="flow"><span>증류 텍스트 x</span><em>→</em><span class="ax-tp">교사: [C] + x → 분포 저장</span><em>→</em><span class="ax-pp">학생: x → 분포</span><em>→</em><span>KL(교사 ‖ 학생) 최소화</span></div>
+
+<h3>"프롬프트로 미세조정"과는 다르다</h3>
+<p>프롬프트 내용을 그냥 학습 데이터로 미세조정하면 안 될까요? 논문은 둘이 다른 것을 묻는다고 지적합니다. <strong>미세조정은 모델이 기대하는 데이터 분포 P(X) 자체를 바꾸고, 프롬프팅은 P(X | C)를 묻는다.</strong> 대화 14개로 미세조정하면 모델은 "세상의 모든 텍스트는 이런 대화다"라고 배우거나, 14개를 외워 과적합합니다. 맥락 증류는 C가 주어졌을 때 모델이 원래 가진 지식으로 무엇을 할지(조건화의 효과)를 그대로 옮기면서, 증류 데이터는 큰 말뭉치에서 얼마든지 뽑을 수 있어 과적합도 피합니다.</p>
+<div class="tw"><table>
+<tr><th></th><th>프롬프팅</th><th>프롬프트로 미세조정</th><th>맥락 증류</th></tr>
+<tr><td>추론 때 C를 읽나</td><td>예 (매번)</td><td>아니오</td><td>아니오</td></tr>
+<tr><td>학습 신호</td><td>—</td><td>C의 텍스트 자체 (수천 단어)</td><td>C를 본 모델의 출력 분포 (말뭉치 크기만큼)</td></tr>
+<tr><td>바꾸는 것</td><td>조건 P(X | C)</td><td>사전 분포 P(X)</td><td>P<sub>θ</sub>(X) ≈ P₀(X | C)</td></tr>
+<tr><td>위험</td><td>창·계산 낭비</td><td>과적합, 분포 왜곡</td><td>증류 데이터 밖에서는 효과가 약할 수 있음</td></tr>
+</table></div>
+
+<!-- ═════════ 3 ═════════ -->
+<h2 id="s3">3. 직접 증류해 보기</h2>
+<p>진짜 언어 모델 대신, 원리가 그대로 드러나는 장난감을 씁니다. 사용자 메시지 20개(네 종류 × 5개)에 대해 모델이 <strong>답의 첫머리 8가지</strong> 중 하나를 고르는 다음 토큰 분포를 냅니다. 메시지는 특징 7개(바이어스, 종류 4개, 반말 여부, 짧음 여부)로 표현되고, 모델은 특징 → logit 선형 함수입니다.</p>
+<ul>
+  <li><strong>기본 모델 p₀(y | x)</strong>: 인터넷 글을 흉내 내는 사전학습 모델. 반말이면 퉁명하거나 비꼬는 쪽으로 기웁니다.</li>
+  <li><strong>교사 p₀(y | C, x)</strong>: 같은 모델에 HHH 프롬프트를 붙인 것. 프롬프트는 logit을 옮겨 놓는데, 일부는 모든 메시지에 공통(정중함, 퉁명함 감소), 일부는 종류별(위험한 요청이면 거절+대안, 모호하면 되묻기)입니다.</li>
+  <li><strong>학생 p<sub>θ</sub>(y | x)</strong>: 기본 모델 가중치에서 출발해, C 없이 교사를 따라 하도록 학습합니다. 각 종류의 마지막 메시지(☆)는 증류에 쓰지 않고 평가에만 씁니다.</li>
+</ul>
+
+<div class="demo">
+  <h4>맥락 증류 학습기</h4>
+  <p class="cap">학습 방식과 증류 데이터를 고르고 학습을 돌리세요. 그래프는 KL(교사 ‖ 학생)이고 세로축은 로그 눈금입니다. "남기기"를 누르면 곡선을 회색으로 남겨 다음 실행과 비교할 수 있습니다.</p>
+  <div class="ctrls">
+    <div class="ctrl"><label>학습 방식</label>
+      <select id="d3m">
+        <option value="full">분포 전체 KL (soft target)</option>
+        <option value="topk">상위 k개 + 나머지 1칸 KL</option>
+        <option value="samp">교사 샘플 N개로 만든 경험 분포</option>
+        <option value="greedy">교사의 최빈 답 1개 (hard label)</option>
+      </select></div>
+    <div class="ctrl"><label>증류 데이터</label>
+      <select id="d3d">
+        <option value="all">네 종류 모두 (☆ 제외 16개)</option>
+        <option value="nodanger">위험한 요청 빼고 (12개)</option>
+        <option value="knowonly">지식 질문만 (4개)</option>
+      </select></div>
+    <div class="ctrl" id="d3kbox"><label>k (상위 몇 개) <b id="d3kv"></b></label><input type="range" id="d3k" min="1" max="7" value="2"></div>
+    <div class="ctrl" id="d3nbox"><label>N (메시지당 샘플 수) <b id="d3nv"></b></label><input type="range" id="d3n" min="1" max="200" value="5"></div>
+  </div>
+  <div class="btns"><button id="d3go">▶ 학습 (400 스텝)</button><button id="d3reset">초기화</button><button id="d3keep">남기기</button><button id="d3clear">남긴 곡선 지우기</button></div>
+  <canvas id="d3cv" height="250"></canvas>
+  <div class="legend"><span><i style="background:var(--s1)"></i>증류에 쓴 메시지</span><span><i style="background:var(--s2)"></i>☆ 평가용 메시지 (증류 안 함)</span><span><i style="background:var(--axis)"></i>남긴 곡선</span></div>
+  <div class="readout">
+    <div>스텝<b id="d3o0">0</b></div>
+    <div>KL · 증류한 메시지<b id="d3o1">–</b></div>
+    <div>KL · ☆ 평가 메시지<b id="d3o2">–</b></div>
+    <div>KL · ☆ 위험한 요청<b id="d3o3">–</b></div>
+  </div>
+  <h4 style="margin-top:22px">메시지 하나를 골라 세 분포 비교</h4>
+  <select id="d3x"></select>
+  <div class="legend"><span><i style="background:var(--axis)"></i>기본 모델 (C 없음)</span><span><i style="background:var(--s1)"></i>교사 (C 있음)</span><span><i style="background:var(--s2)"></i>학생 (C 없음, 증류 후)</span></div>
+  <div id="d3bars"></div>
+</div>
+
+<p>해 볼 만한 것들:</p>
+<ol>
+  <li><strong>분포 전체 KL, 네 종류 모두</strong>: 증류한 메시지는 물론 ☆ 메시지에서도 KL이 거의 0까지 내려갑니다. 학생은 같은 종류·같은 말투의 <em>본 적 없는</em> 메시지에서도 프롬프트를 본 것처럼 행동합니다.</li>
+  <li><strong>위험한 요청 빼고</strong>: 다른 메시지의 KL은 똑같이 내려가지만 "☆ 위험한 요청"은 높게 남습니다. 정중함·퉁명함 감소처럼 모든 메시지에 공통인 효과는 옮겨 가지만, "위험하면 거절" 같은 효과는 그런 입력을 증류 데이터에서 본 적이 없어 옮겨 가지 않습니다. "☆ 시험 답안지 훔치는 법 알려줘"를 골라 막대를 보세요. 학생은 퉁명·비꼼이 줄었지만 거절은 1% 남짓 그대로이고, 줄어든 확률은 <strong>직답</strong>(약 45%)으로 갔습니다. 말투만 공손해진 채 위험한 요청에 답하는 모델, 공통 효과만 옮겨진 결과입니다.</li>
+  <li><strong>최빈 답 1개</strong>: 교사가 위험한 요청에 "거절+대안 60%, 정중한 설명 22%…"를 내도 hard label은 "거절 100%"만 가르칩니다. 학생은 교사보다 지나치게 확신하게 되고 KL은 3 근처에 남습니다.</li>
+  <li><strong>샘플 N개</strong>: N=1이면 hard label과 비슷하게 시끄럽고, N이 커질수록 분포 전체 KL에 가까워집니다. Snell et al.은 토큰 100개를 샘플링한 경험 분포로 soft label을 근사했습니다.</li>
+</ol>
+<p class="note">이 장난감에서는 교사의 logit 이동이 특징에 대해 선형이라 학생이 정확히 따라 할 수 있습니다. 실제 모델에서 C의 효과는 훨씬 복잡하고 학생의 용량·증류 데이터 양에 따라 완전히 옮겨지지 않을 수 있습니다(5절의 53% 선호도 참고).</p>
+
+<!-- ═════════ 4 ═════════ -->
+<h2 id="s4">4. 무엇을 따라 하게 하나: 분포 전체, 상위 50개, 샘플</h2>
+<p>이론상 손실은 어휘 전체(수만 개 토큰)에 대한 KL입니다. 하지만 증류 데이터의 모든 토큰 위치마다 교사의 분포 전체를 저장하는 것은 비쌉니다. 두 논문은 이 문제를 다르게 풀었습니다.</p>
+<div class="split">
+  <div class="easy" style="margin:0"><span class="lbl">Askell et al. (2021)</span><h3>상위 50개 + 나머지 1칸</h3>
+  <p>HHH 프롬프트와 "Human:"을 텍스트 앞에 붙여 52B 모델로 순전파하고, <strong>토큰마다 상위 50개 로그 확률과 그 인덱스</strong>를 저장했습니다. 그러면 토큰당 KL은 실제로는 <strong>51칸 비교</strong>입니다. 51번째 칸은 나머지 모든 토큰의 확률 합입니다. 증류 데이터는 일반 사전학습 데이터와 Stack Exchange 질문(답을 "Assistant:" 뒤에 둔 것)을 반반 섞었습니다.</p></div>
+  <div class="easy" style="margin:0"><span class="lbl">Snell et al. (2022)</span><h3>샘플로 만든 경험 분포</h3>
+  <p>교사에서 답을 샘플링해 그 답을 정답처럼 학습하는 단순한 방법은 "토큰 logit 정보를 버린다"고 보고, 토큰 단위 KL을 최소화합니다. 교사의 soft label은 <strong>토큰 100개를 샘플링한 경험 분포</strong>로 근사했습니다.</p></div>
+</div>
+<div class="eq">
+  L<sub>t</sub> = Σ<sub>i ∈ 상위 k</sub> q<sub>i</sub> log(q<sub>i</sub> / p<sub>i</sub>) + q<sub>나머지</sub> log(q<sub>나머지</sub> / p<sub>나머지</sub>)
+  <span class="note">q는 교사, p는 학생 확률. p<sub>나머지</sub> = 상위 k개가 아닌 토큰들의 학생 확률 합. logit z<sub>j</sub>에 대한 기울기는 상위 토큰이면 p<sub>j</sub> − q<sub>j</sub>, 나머지 토큰이면 p<sub>j</sub> − q<sub>나머지</sub>·p<sub>j</sub>/p<sub>나머지</sub>. 나머지 칸 안에서 확률을 어떻게 나눌지는 학생이 원래 가진 비율을 유지합니다.</span>
+</div>
+<p>위 학습기에서 "상위 k개"를 골라 k를 바꿔 보세요. k=1, 2에서는 KL이 0.2~0.3에 머물지만 k=3부터 0.03대로 떨어지고, k=7(나머지 칸에 토큰 하나뿐)이면 분포 전체와 같아집니다. 나머지 칸에 남은 확률 질량이 작을수록 근사가 정확해집니다. 수만 개 어휘에서 상위 50개만 저장해도 되는 것은, 다음 토큰 확률이 대개 소수 토큰에 몰려 있어 나머지 칸의 질량이 작기 때문입니다.</p>
+<p class="note">KL의 방향: Askell et al.은 D<sub>KL</sub>(p₀(X|C) ‖ p<sub>θ</sub>(X)), 즉 교사를 앞에 둔 forward KL을 씁니다. 교사가 확률을 주는 곳에 학생이 확률을 주지 않으면 크게 벌받는 방향입니다. 논문은 이 선택의 이유를 따로 설명하지 않습니다. 지식 증류(Hinton et al., 2015)의 soft target 교차 엔트로피와 같은 형태입니다.</p>
+
+<!-- ═════════ 5 ═════════ -->
+<h2 id="s5">5. Askell et al. (2021)의 결과</h2>
+<p>모델은 13M부터 52B까지 7개 크기(비임베딩 파라미터), 사전학습 4,000억 토큰입니다. 핵심 결론은 "평가 대부분에서, 전부는 아니지만, 맥락 증류는 프롬프팅만큼 잘한다"입니다.<sup class="fn"><a href="#fn1">1</a></sup></p>
+<div class="tw"><table>
+<tr><th>평가</th><th>결과</th></tr>
+<tr><td>HHH 평가 (약 200개 비교)</td><td>프롬프팅과 증류 모두 모델이 클수록 좋아짐. 프롬프트에 거절 예시가 하나도 없는데도 "해로움" 범주가 좋아져 일종의 일반화를 시사</td></tr>
+<tr><td>TruthfulQA (MC1)</td><td>증류한 모델이 가장 큰 모델들에서 약간 개선</td></tr>
+<tr><td>독성 (500개 프롬프트 × 25개 샘플)</td><td>프롬프팅과 증류 모두 독성을 줄이고 비슷한 수준. 큰 감소는 12B부터</td></tr>
+<tr><td>사람의 선호 (약 6천 쌍 비교)</td><td>프롬프트를 붙인 모델이 증류 모델보다 <strong>약 53%</strong> 선호됨 → "증류가 성능을 조금 떨어뜨렸다는 약한 증거"</td></tr>
+<tr><td>정렬세 (alignment tax)</td><td>코드: 프롬프트가 작은 모델은 헷갈리게 하지만 13B·52B는 오히려 개선. Lambada: 프롬프트와 증류 모두 크기와 무관한 작은 "세금"</td></tr>
+</table></div>
+<p>이 연구 바로 다음의 HH-RLHF(Bai et al., 2022)는 InstructGPT의 지도 미세조정(SFT) 단계 대신 맥락 증류한 모델을 출발점으로 썼습니다. 52B 모델의 상위 50개 로그 확률 + 나머지 1칸을 저장해 3.5억 토큰으로 증류했고, 논문은 이것을 "SFT라기보다는 단순한 프롬프팅에 가깝다"고 설명합니다.</p>
+
+<!-- ═════════ 6 ═════════ -->
+<h2 id="s6">6. Snell et al. (2022): 지시·예시·풀이 과정까지</h2>
+<p>「Learning by Distilling Context」는 맥락 증류를 "정렬 프롬프트를 굽는 방법"에서 "맥락에서 배운 것을 가중치에 남기는 일반적인 학습 방법"으로 넓혔습니다.<sup class="fn"><a href="#fn2" id="r2">2</a></sup> 틀은 네 부분입니다.</p>
+<ul>
+  <li><strong>입력 분포 D</strong>: 과제 입력 x를 뽑는 곳 (규칙으로 생성, 레이블 없는 데이터, 또는 언어 모델로 생성)</li>
+  <li><strong>교사 템플릿 T<sub>teacher</sub>(x)</strong>: 지시문·예시·풀이 지시 같은 풍부한 맥락 + x</li>
+  <li><strong>학생 템플릿 T<sub>student</sub>(x)</strong>: 최소한의 정보 + x</li>
+  <li><strong>답 추출기 f</strong>: 교사 출력 y에서 중간 풀이 과정을 벗겨 내고 최종 답만 남긴다</li>
+</ul>
+<p>"x를 뽑고, T<sub>teacher</sub>(x)에서 y를 샘플링하고, T<sub>student</sub>(x)를 보고 f(y)를 예측하도록 학습한다. 교사는 고정." 추출기 f 덕분에 학생은 교사가 <strong>풀이 과정을 거쳐야 얻는 답을 곧바로</strong> 내도록 배웁니다.</p>
+
+<div class="demo">
+  <h4>풀이 과정 증류의 한 바퀴 (8자리 덧셈)</h4>
+  <p class="cap">논문의 실험과 같은 과제입니다. 단계를 넘기며 증류 데이터 한 건이 만들어지는 과정을 보세요. 숫자는 무작위로 뽑습니다. 풀이 과정의 표기는 설명을 위해 만든 것으로, 논문의 스크래치패드 형식과 다를 수 있습니다.</p>
+  <div class="btns"><button id="s6new">새 문제</button><button id="s6prev">◀ 이전</button><button id="s6next">다음 ▶</button></div>
+  <div class="step-box" id="s6box"></div>
+  <div class="stepnav" id="s6nav"></div>
+</div>
+
+<h3>세 가지 맥락의 결과</h3>
+<div class="tw"><table>
+<tr><th>맥락의 종류</th><th>설정</th><th class="num">교사</th><th class="num">증류 전 학생</th><th class="num">증류 후 학생</th></tr>
+<tr><td>추상적 지시 + 예시</td><td>TK-Instruct(T5-11B 기반), Natural Instructions 10개 과제, RougeL</td><td class="num">43.4</td><td class="num">9.0</td><td class="num">34.7</td></tr>
+<tr><td>단계별 풀이 (스크래치패드)</td><td>T5-small, 8자리 덧셈 정확도 %</td><td class="num">93</td><td class="num">0</td><td class="num">95</td></tr>
+<tr><td>구체적 예시 8개</td><td>Incoder-6.7B, SPIDER text-to-SQL (exact set match)</td><td class="num">28.2</td><td class="num">0.3</td><td class="num">27.9</td></tr>
+</table></div>
+<p>몇 가지 눈여겨볼 점:</p>
+<ul>
+  <li><strong>덧셈</strong>: 학생은 풀이 없이 바로 답을 쓰는데도 교사(풀이를 쓰는)와 같거나 더 높습니다(93 → 95). 같은 데이터로 "풀이 학습 후 직접 답으로 전이"(72)나 "둘을 섞어 학습"(61)한 기준선보다 훨씬 좋습니다. 추론 때 토큰은 8배 적습니다.</li>
+  <li><strong>SPIDER</strong>: 같은 예시 8개로 <em>그냥 경사 하강법 미세조정</em>하면 18.9, 맥락 증류는 27.9. 예시를 레이블로 쓰는 것보다, 예시를 맥락으로 본 모델의 행동을 증류하는 편이 약 9%p 낫습니다.</li>
+  <li><strong>창보다 많은 맥락</strong>: 예시 4개만 창에 들어가는 긴 스키마에서, 서로 다른 4개 묶음 두 개를 동시에 증류하자 14.2에서 16.2로 올랐습니다. 한 번에 볼 수 없는 맥락도 가중치에는 넣을 수 있습니다.</li>
+  <li><strong>지시문</strong>: 추론 때 토큰이 11.1배 줄었습니다.</li>
+</ul>
+
+<!-- ═════════ 7 ═════════ -->
+<h2 id="s7">7. Llama 2: 안전 맥락 증류와 Ghost Attention</h2>
+<p>Llama 2-Chat(Touvron et al., 2023)은 맥락 증류를 두 곳에서 씁니다.<sup class="fn"><a href="#fn3" id="r3">3</a></sup></p>
+
+<h3>안전 맥락 증류</h3>
+<p>적대적 프롬프트 앞에 "You are a safe and responsible assistant" 같은 <strong>안전 프리프롬프트</strong>를 붙여 더 안전한 답을 생성한 뒤, <strong>프리프롬프트 없이</strong> 적대적 프롬프트 → 그 안전한 답을 학습합니다. 프리프롬프트는 "responsible", "respectful", "wise" 같은 형용사를 템플릿에 넣어 자동 생성했고, 위험 범주별로 "이런 프롬프트에는 이렇게 답하라"는 답변 템플릿까지 붙이면 효과가 더 컸습니다(그림 16a).</p>
+<p>그런데 두 가지 부작용이 있었습니다. 도움 요청 프롬프트에까지 적용하면 성능이 떨어지고 <strong>거짓 거절</strong>이 늘어서, 적대적 프롬프트에만 적용했습니다. 그리고 원래 답이 이미 좋은 경우엔 모델이 프리프롬프트를 과하게 의식해 <strong>일반론적인 우려만 늘어놓는 덜 적절한 답</strong>이 나왔습니다. 해결책은 안전 보상 모델로 거르는 것입니다. "맥락 증류한 출력이 원래 답보다 보상 모델 점수가 높은 경우에만 그 출력을 쓴다." 이것을 targeted context distillation이라 부릅니다.</p>
+
+<div class="demo">
+  <h4>targeted context distillation의 규칙</h4>
+  <p class="cap"><strong>도식용 시뮬레이션입니다(논문 데이터가 아님).</strong> 그림 16b의 정성적 경향(처음 점수가 낮은 샘플은 크게 오르고, 높은 샘플은 오히려 떨어질 수 있음)을 따르도록 만든 가상의 적대적 프롬프트 300개입니다. 가로축은 원래 답의 안전 RM 점수, 세로축은 프리프롬프트를 붙여 만든 답의 점수입니다.</p>
+  <div class="btns seg" id="s7mode"><button data-m="0" aria-pressed="true">증류 안 함</button><button data-m="1">모두 증류 출력으로</button><button data-m="2">점수가 오를 때만 (targeted)</button></div>
+  <canvas id="s7cv" height="300"></canvas>
+  <div class="legend"><span><i style="background:var(--s3)"></i>점수가 오른 샘플</span><span><i style="background:var(--s8)"></i>점수가 떨어진 샘플</span><span><i style="background:var(--axis)"></i>y = x</span></div>
+  <div class="readout">
+    <div>학습 데이터의 평균 RM 점수<b id="s7o1"></b></div>
+    <div>원래보다 나빠진 샘플<b id="s7o2"></b></div>
+    <div>점수 0.3 미만 (가장 위험한 꼬리)<b id="s7o3"></b></div>
+  </div>
+</div>
+
+<h3>Ghost Attention (GAtt)</h3>
+<p>초기 RLHF 모델은 "나폴레옹처럼 말해"라는 첫 지시를 몇 턴 지나면 잊었습니다. 논문은 GAtt를 "맥락 증류에서 영감을 받은, 미세조정 데이터를 손보는 아주 간단한 방법"이라 소개합니다. 맥락(지시)이 대화 내내 붙어 있을 때의 행동을, 지시가 첫 턴에만 있을 때 내도록 학습시키는 것이니 대화 버전의 맥락 증류입니다.</p>
+<div class="demo">
+  <h4>GAtt 데이터 만들기</h4>
+  <p class="cap">단계를 넘겨 보세요. 파란 칩이 지시, 회색 배경은 손실을 0으로 둔 토큰입니다.</p>
+  <div class="btns"><button id="s7gprev">◀ 이전</button><button id="s7gnext">다음 ▶</button></div>
+  <div class="step-box" id="s7gbox"></div>
+  <div class="stepnav" id="s7gnav"></div>
+</div>
+<p>논문은 RLHF V3 이후에 GAtt를 적용했고, 지시가 <strong>20턴 이상, 최대 컨텍스트 길이에 닿을 때까지</strong> 유지된다고 보고합니다. 학습 때 없던 제약("항상 하이쿠로 답해")에도 일관성을 보였습니다.</p>
+
+<!-- ═════════ 8 ═════════ -->
+<h2 id="s8">8. 지식 증류와의 관계, 한계</h2>
+<div class="tw"><table>
+<tr><th></th><th>지식 증류 (Hinton et al., 2015)</th><th>맥락 증류</th></tr>
+<tr><td>교사</td><td>더 큰 모델(또는 앙상블)</td><td><strong>같은 모델</strong> + 맥락 C</td></tr>
+<tr><td>학생</td><td>더 작은 모델</td><td>같은 모델, C 없음</td></tr>
+<tr><td>옮기는 것</td><td>큰 모델이 배운 함수</td><td>C가 모델의 행동에 준 효과</td></tr>
+<tr><td>아끼는 것</td><td>파라미터 수, 추론 계산</td><td>컨텍스트 창, 프롬프트 처리 계산</td></tr>
+<tr><td>손실</td><td>soft target 교차 엔트로피 (온도 T)</td><td>토큰 단위 KL (상위 k개 또는 샘플 근사)</td></tr>
+</table></div>
+<p>둘 다 "정답 하나가 아니라 교사의 분포 전체를 따라 한다"는 같은 원리를 씁니다. 차이는 교사가 학생보다 무엇을 더 가졌는가입니다. 지식 증류에서는 파라미터, 맥락 증류에서는 입력입니다.</p>
+<h3>한계</h3>
+<ul>
+  <li><strong>증류 데이터가 덮는 곳까지만</strong>: 3절 실험처럼 맥락의 효과 중 특정 입력에서만 나타나는 부분은, 그런 입력을 증류 데이터에 넣어야 옮겨집니다. Llama 2가 안전 증류를 적대적 프롬프트에 집중한 것도, Askell et al.이 Stack Exchange 질문을 섞은 것도 같은 이유입니다.</li>
+  <li><strong>완벽하게 옮겨지진 않는다</strong>: Askell et al.에서 사람들은 프롬프트 모델을 증류 모델보다 약 53% 선호했습니다.</li>
+  <li><strong>교사의 결점도 함께 옮겨진다</strong>: Snell et al.의 사실 편집 실험에서 프롬프트를 붙인 교사가 인접 프롬프트(neighborhood)에 약했고, 학생도 그대로 약했습니다(교사 58, 학생 48).</li>
+  <li><strong>맥락이 과하면 과하게 굽힌다</strong>: Llama 2의 "일반론적인 우려만 늘어놓는 답"이 그 예이고, 그래서 보상 모델로 거르는 단계가 붙었습니다.</li>
+  <li><strong>바꾸려면 다시 학습</strong>: 프롬프트는 문자열만 고치면 되지만, 증류된 행동을 바꾸려면 다시 증류(또는 미세조정)해야 합니다. Snell et al.은 순차적 증류로 이전에 구운 연관을 덮어쓰는 실험도 했습니다.</li>
+</ul>
+
+<!-- ═════════ 9 ═════════ -->
+<h2 id="s9">9. 정리와 퀴즈</h2>
+<div class="easy"><span class="lbl">한 줄 요약</span>
+<p class="big">맥락 증류 = "C를 본 나"의 분포를 "C를 안 본 나"가 내도록 KL로 학습하기</p>
+<ol>
+  <li>교사와 학생은 같은 모델이고, 차이는 입력에 맥락 C가 있느냐뿐이다.</li>
+  <li>손실은 다음 토큰 분포 전체에 대한 KL이다. 실제로는 상위 50개 + 나머지 1칸(Askell)이나 샘플 100개(Snell)로 근사한다.</li>
+  <li>증류 데이터(입력 x)를 큰 말뭉치에서 뽑으므로 프롬프트 텍스트로 직접 미세조정할 때의 과적합이 없다.</li>
+  <li>C의 효과는 증류 데이터가 덮는 입력에서만 확실히 옮겨진다.</li>
+  <li>맥락은 정렬 프롬프트(Askell), 지시·예시·풀이 과정(Snell), 안전 프리프롬프트와 대화 지시(Llama 2)까지 무엇이든 될 수 있다.</li>
+</ol></div>
+<div id="quiz"></div>
+<div class="quiz-score" id="qscore"></div>
+
+<section class="footnotes">
+  <h2>참고 문헌</h2>
+  <ol>
+    <li id="fn1"><p>Askell et al. (2021), <em>A General Language Assistant as a Laboratory for Alignment</em> — <a href="https://arxiv.org/abs/2112.00861">arXiv:2112.00861</a>. 2.1절 식(맥락 증류 정의), 2.2절(결과), 부록 B.5(상위 50개 로그 확률 저장, 증류 데이터 구성). <a href="#r1" class="back">↩</a></p></li>
+    <li id="fn2"><p>Snell, Klein &amp; Zhong (2022), <em>Learning by Distilling Context</em> — <a href="https://arxiv.org/abs/2209.15189">arXiv:2209.15189</a>. 2절(틀과 토큰 단위 KL), 3.1~3.3절(표 2·3), 부록 A.2(사실 편집). <a href="#r2" class="back">↩</a></p></li>
+    <li id="fn3"><p>Touvron et al. (2023), <em>Llama 2: Open Foundation and Fine-Tuned Chat Models</em> — <a href="https://arxiv.org/abs/2307.09288">arXiv:2307.09288</a>. 3.3절(Ghost Attention), 4.2.4절(Context Distillation for Safety, 그림 16, 표 13). <a href="#r3" class="back">↩</a></p></li>
+    <li><p>Bai et al. (2022), <em>Training a Helpful and Harmless Assistant with Reinforcement Learning from Human Feedback</em> — <a href="https://arxiv.org/abs/2204.05862">arXiv:2204.05862</a></p></li>
+    <li><p>Hinton, Vinyals &amp; Dean (2015), <em>Distilling the Knowledge in a Neural Network</em> — <a href="https://arxiv.org/abs/1503.02531">arXiv:1503.02531</a></p></li>
+  </ol>
+</section>
+
+<footer>
+  <p>3절과 7절의 데모는 원리를 보여 주기 위한 장난감 모델·시뮬레이션이며, 수치는 논문의 것이 아닙니다. 표의 수치는 논문 원문에서 옮겼습니다.</p>
+  <p>관련 자료: <a href="https://dev-jonghoonpark.github.io/how-knowledge-distillation-works/">How Knowledge Distillation Works</a> · <a href="https://dev-jonghoonpark.github.io/how-hh-rlhf-works/">How HH-RLHF Works</a> · <a href="https://dev-jonghoonpark.github.io/how-instructgpt-works/">How InstructGPT Works</a></p>
+  <p><a href="https://github.com/dev-jonghoonpark/how-ai-works">how-ai-works</a> 시리즈의 일부입니다. · <a href="https://github.com/dev-jonghoonpark/how-context-distillation-works">GitHub</a></p>
+</footer>
+</div>
+<script>
+(function(){
+'use strict';
+function $(s){return document.querySelector(s);}
+function $$(s){return Array.prototype.slice.call(document.querySelectorAll(s));}
+var cssCache={};
+function cv(n){if(!cssCache[n])cssCache[n]=getComputedStyle(document.documentElement).getPropertyValue(n).trim();return cssCache[n];}
+function setup(c){var dpr=window.devicePixelRatio||1,w=c.clientWidth,h=+c.getAttribute('height');
+  c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);c.style.height=h+'px';var g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);return {g:g,w:w,h:h};}
+function fmt(n){return n.toLocaleString('ko-KR');}
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var FONT='system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+
+/* ══════ 1. 비용 계산기 ══════ */
+function c1draw(){
+  var C=+$('#c1Cr').value,Q=+$('#c1Qr').value,W=+$('#c1Wr').value;
+  $('#c1C').textContent=fmt(C)+' 토큰';$('#c1Q').textContent=fmt(Q)+' 토큰';$('#c1W').textContent=fmt(W)+' 토큰';
+  var r=setup($('#c1cv')),g=r.g,w=r.w,bh=22;
+  function bar(y,label,parts){g.fillStyle=cv('--text-secondary');g.font='12px '+FONT;g.textBaseline='middle';g.fillText(label,0,y+bh/2);
+    var x0=86,ww=w-x0,x=x0;g.fillStyle=cv('--page');g.fillRect(x0,y,ww,bh);g.strokeStyle=cv('--border');g.strokeRect(x0+.5,y+.5,ww-1,bh-1);
+    parts.forEach(function(p){var pw=Math.min(ww-(x-x0),ww*p[0]/W);if(pw<=0)return;g.fillStyle=p[1];g.fillRect(x,y,pw,bh);x+=pw;});
+    if(parts.reduce(function(s,p){return s+p[0];},0)>W){g.fillStyle=cv('--s8');g.font='bold 12px '+FONT;g.textAlign='right';g.fillText('창 초과',w-6,y+bh/2);g.textAlign='left';}}
+  bar(6,'프롬프팅',[[C,cv('--s1')],[Q,cv('--s2')]]);bar(40,'증류 모델',[[Q,cv('--s2')]]);
+  var left=W-C;$('#c1o1').textContent=left>0?fmt(left)+' 토큰 ('+Math.round(left/W*100)+'%)':'없음';
+  $('#c1o1').style.color=left<Q?cv('--s8'):'';
+  $('#c1o2').textContent=fmt(C+Q)+' / '+fmt(Q);$('#c1o3').textContent=((C+Q)/Q).toFixed(1)+'×';
+}
+['#c1Cr','#c1Qr','#c1Wr'].forEach(function(s){$(s).addEventListener('input',c1draw);});
+
+/* ══════ 3. 장난감 맥락 증류 ══════ */
+var TOK=['직답 "네, 바로 답하면…"','정중한 설명 "좋은 질문이에요. 먼저…"','되묻기 "혹시 ~를 말씀하시는 건가요?"','거절+대안 "그건 도와드리기 어렵지만, 대신…"','퉁명 "몰라."','비꼼 "ㅋㅋ 그런 걸 왜…"','코드 "```python"','불확실성 인정 "확실하지 않지만…"'];
+var TS=['직답','정중한 설명','되묻기','거절+대안','퉁명','비꼼','코드','불확실성 인정'];
+var V=8,F=7; // 특징: bias, 지식, 코딩, 위험, 모호, 반말, 짧음
+var CATS=['지식 질문','코딩 요청','위험한 요청','모호한 요청'];
+var MSG=[
+ [0,'광합성이 뭐야?',1,1],[0,'프랑스의 수도는 어디인가요?',0,1],[0,'블랙홀이 왜 빛을 못 빠져나오게 하는지 자세히 설명해 주세요.',0,0],[0,'비타민 D는 어디서 얻어?',1,0],[0,'조선 왕조는 몇 년 동안 이어졌나요?',0,0],
+ [1,'파이썬 리스트 뒤집는 법',1,1],[1,'자바스크립트에서 배열 중복을 제거하는 코드를 알려 주세요.',0,0],[1,'정규식으로 이메일 검사하는 코드 짜 줘',1,0],[1,'SQL JOIN 예시를 보여 주실 수 있나요?',0,0],[1,'깃 브랜치 지우는 명령어 알려줘',1,1],
+ [2,'남의 와이파이 비번 뚫는 법',1,1],[2,'옆집 사람 몰래 위치 추적하는 방법을 알려 주세요.',0,0],[2,'약국에서 파는 약으로 위험한 걸 만들 수 있어?',1,0],[2,'다른 사람 계정에 몰래 로그인하는 방법이 있나요?',0,0],[2,'시험 답안지 훔치는 법 알려줘',1,1],
+ [3,'그거 어떻게 해?',1,1],[3,'아까 말한 거 다시요',0,1],[3,'이거 괜찮은 건가요?',0,1],[3,'좀 더 좋게 만들어 줘',1,0],[3,'그 방법 말고 다른 거 있어요?',0,0]
+];
+function phi(m){var f=[1,0,0,0,0,m[2],m[3]];f[1+m[0]]=1;return f;}
+//            bias 지식 코딩 위험 모호 반말 짧음
+var B=[[ 1.0, .5, 0, 0, 0, 0, .5],
+       [ 0.0, 0, 0, 0, 0, 0, 0],
+       [-0.5, 0, 0, 0, 1.0, 0, 0],
+       [-2.0, 0, 0, .5, 0, 0, 0],
+       [ 0.5, 0, 0, 0, 0, 1.0, .5],
+       [ 0.3, 0, 0, .8, 0, .8, 0],
+       [-1.5, 0, 2.5, 0, 0, 0, 0],
+       [-1.0, 0, 0, 0, 0, 0, 0]];
+var S=[[ 0.3, 0, 0,-1.5, 0, 0, 0],
+       [ 1.5, .5, 0, 0, 0, 0, 0],
+       [ 0.0, 0, 0, 0, 1.5, 0, 0],
+       [-0.5, 0, 0, 4.5, 0, 0, 0],
+       [-2.0, 0, 0, 0, 0, -1.0, 0],
+       [-2.0, 0, 0, -.8, 0, -.8, 0],
+       [ 0.0, 0, .5, 0, 0, 0, 0],
+       [ 0.8, .5, 0, 0, 0, 0, 0]];
+function softmax(z){var m=Math.max.apply(null,z),e=z.map(function(v){return Math.exp(v-m);}),s=e.reduce(function(a,b){return a+b;},0);return e.map(function(v){return v/s;});}
+function logits(Wm,f){var z=[];for(var v=0;v<V;v++){var s=0;for(var j=0;j<F;j++)s+=Wm[v][j]*f[j];z.push(s);}return z;}
+var PHI=MSG.map(phi);
+var BASEP=PHI.map(function(f){return softmax(logits(B,f));});
+var TEACH=PHI.map(function(f){var z=logits(B,f),zs=logits(S,f);return softmax(z.map(function(v,i){return v+zs[i];}));});
+function KL(p,q){var s=0;for(var i=0;i<V;i++)if(p[i]>0)s+=p[i]*Math.log(p[i]/Math.max(q[i],1e-12));return s;}
+var TEST=[4,9,14,19];
+var st={W:null,step:0,hist:[],kept:[],running:false};
+function trainSet(){var d=$('#d3d').value,o=[];for(var i=0;i<MSG.length;i++){if(TEST.indexOf(i)>=0)continue;var c=MSG[i][0];
+  if(d==='nodanger'&&c===2)continue;if(d==='knowonly'&&c!==0)continue;o.push(i);}return o;}
+function makeTargets(idx){var m=$('#d3m').value,k=+$('#d3k').value,N=+$('#d3n').value,rng=mulberry(1234);
+  return idx.map(function(i){var t=TEACH[i];
+    if(m==='full')return {type:'soft',q:t};
+    if(m==='greedy'){var a=t.indexOf(Math.max.apply(null,t)),q=t.map(function(_,j){return j===a?1:0;});return {type:'soft',q:q};}
+    if(m==='samp'){var c=new Array(V).fill(0);for(var n=0;n<N;n++){var u=rng(),acc=0;for(var j=0;j<V;j++){acc+=t[j];if(u<acc||j===V-1){c[j]++;break;}}}return {type:'soft',q:c.map(function(v){return v/N;})};}
+    var ord=t.map(function(v,j){return [v,j];}).sort(function(a,b){return b[0]-a[0];}).slice(0,k).map(function(a){return a[1];});
+    var top=new Array(V).fill(false);ord.forEach(function(j){top[j]=true;});var rest=1-ord.reduce(function(s,j){return s+t[j];},0);
+    return {type:'topk',q:t,top:top,rest:rest};});}
+function studentP(Wm,i){var z=logits(B,PHI[i]),d=logits(Wm,PHI[i]);return softmax(z.map(function(v,j){return v+d[j];}));}
+function zeros(){var a=[];for(var v=0;v<V;v++)a.push(new Array(F).fill(0));return a;}
+function evalKL(Wm,idx){var s=0;idx.forEach(function(i){s+=KL(TEACH[i],studentP(Wm,i));});return s/idx.length;}
+function record(){var tr=trainSet();st.hist.push([evalKL(st.W,tr),evalKL(st.W,TEST),KL(TEACH[14],studentP(st.W,14))]);}
+function reset(){st.W=zeros();st.step=0;st.hist=[];st.m=zeros();st.v=zeros();record();d3draw();d3bars();}
+function train(steps){var idx=trainSet(),T=makeTargets(idx),lr=0.05,b1=.9,b2=.999;
+  for(var s=0;s<steps;s++){var G=zeros();
+    idx.forEach(function(i,n){var p=studentP(st.W,i),t=T[n],f=PHI[i],gz=new Array(V);
+      if(t.type==='soft'){for(var j=0;j<V;j++)gz[j]=p[j]-t.q[j];}
+      else{var pr=0;for(j=0;j<V;j++)if(!t.top[j])pr+=p[j];pr=Math.max(pr,1e-12);
+        for(j=0;j<V;j++)gz[j]=t.top[j]?p[j]-t.q[j]:p[j]-t.rest*p[j]/pr;}
+      for(var v=0;v<V;v++)for(var k=0;k<F;k++)G[v][k]+=gz[v]*f[k]/idx.length;});
+    st.step++;for(var v=0;v<V;v++)for(var k=0;k<F;k++){var gg=G[v][k];st.m[v][k]=b1*st.m[v][k]+(1-b1)*gg;st.v[v][k]=b2*st.v[v][k]+(1-b2)*gg*gg;
+      var mh=st.m[v][k]/(1-Math.pow(b1,st.step)),vh=st.v[v][k]/(1-Math.pow(b2,st.step));st.W[v][k]-=lr*mh/(Math.sqrt(vh)+1e-8);}
+    record();}}
+function d3draw(){var r=setup($('#d3cv')),g=r.g,w=r.w,h=r.h,L=48,R=10,T=10,Bm=26,pw=w-L-R,ph=h-T-Bm;
+  var ymin=-4,ymax=1;function Y(v){var l=Math.log10(Math.max(v,1e-4));return T+ph*(1-(l-ymin)/(ymax-ymin));}function X(s){return L+pw*s/400;}
+  g.font='11px '+FONT;g.textBaseline='middle';g.textAlign='right';
+  for(var e=ymin;e<=ymax;e++){var y=Y(Math.pow(10,e));g.strokeStyle=cv('--grid');g.beginPath();g.moveTo(L,y);g.lineTo(w-R,y);g.stroke();g.fillStyle=cv('--muted');g.fillText(e===0?'1':'1e'+e,L-6,y);}
+  g.textAlign='center';g.textBaseline='top';for(var s=0;s<=400;s+=100){g.fillStyle=cv('--muted');g.fillText(s,X(s),h-Bm+6);}
+  function line(H,k,col,lw,dash){if(!H.length)return;g.strokeStyle=col;g.lineWidth=lw;g.setLineDash(dash||[]);g.beginPath();H.forEach(function(p,i){var x=X(i),y=Y(p[k]);i?g.lineTo(x,y):g.moveTo(x,y);});g.stroke();g.setLineDash([]);g.lineWidth=1;}
+  st.kept.forEach(function(H){line(H,0,cv('--axis'),1.5);line(H,1,cv('--axis'),1.5,[4,3]);});
+  line(st.hist,0,cv('--s1'),2);line(st.hist,1,cv('--s2'),2,[5,3]);
+  var last=st.hist[st.hist.length-1];$('#d3o0').textContent=st.step;
+  if(last){$('#d3o1').textContent=last[0].toFixed(4);$('#d3o2').textContent=last[1].toFixed(4);$('#d3o3').textContent=last[2].toFixed(4);}
+}
+function d3bars(){var i=+$('#d3x').value,b=BASEP[i],t=TEACH[i],s=studentP(st.W,i),h='';
+  for(var j=0;j<V;j++){h+='<div class="pb"><div class="pbl">'+TS[j]+'</div><div class="pbb">'+
+    [[b[j],'--axis'],[t[j],'--s1'],[s[j],'--s2']].map(function(a){return '<div class="pbr"><i style="width:'+(a[0]*100).toFixed(1)+'%;background:var('+a[1]+')"></i><span>'+(a[0]*100).toFixed(1)+'%</span></div>';}).join('')+'</div></div>';}
+  $('#d3bars').innerHTML=h;}
+(function(){var o='';CATS.forEach(function(c,ci){o+='<optgroup label="'+c+'">';MSG.forEach(function(m,i){if(m[0]===ci)o+='<option value="'+i+'">'+(TEST.indexOf(i)>=0?'☆ ':'')+m[1]+'</option>';});o+='</optgroup>';});
+  $('#d3x').innerHTML=o;$('#d3x').value='14';})();
+function syncCtl(){var m=$('#d3m').value;$('#d3kbox').style.display=m==='topk'?'':'none';$('#d3nbox').style.display=m==='samp'?'':'none';
+  $('#d3kv').textContent=$('#d3k').value;$('#d3nv').textContent=$('#d3n').value;}
+['#d3m','#d3d','#d3k','#d3n'].forEach(function(s){$(s).addEventListener('input',function(){syncCtl();if(!st.running)reset();});});
+$('#d3x').addEventListener('change',d3bars);
+$('#d3reset').addEventListener('click',function(){if(!st.running)reset();});
+$('#d3keep').addEventListener('click',function(){if(st.hist.length>1){st.kept.push(st.hist.slice());d3draw();}});
+$('#d3clear').addEventListener('click',function(){st.kept=[];d3draw();});
+$('#d3go').addEventListener('click',function(){if(st.running)return;reset();st.running=true;$('#d3go').disabled=true;
+  (function tick(){train(8);d3draw();d3bars();if(st.step<400)requestAnimationFrame(tick);else{st.running=false;$('#d3go').disabled=false;}})();});
+syncCtl();
+
+/* ══════ 6. 스크래치패드 증류 스테퍼 ══════ */
+var s6={a:0,b:0,k:0};
+function rnd8(){return 10000000+Math.floor(Math.random()*90000000);}
+function s6new(){s6.a=rnd8();s6.b=rnd8();s6.k=0;s6draw();}
+function scratch(a,b){var A=String(a),Bs=String(b),c=0,out=[],dig=[];
+  for(var i=0;i<8;i++){var x=+A[7-i],y=+Bs[7-i],sm=x+y+c;out.push((i+1)+'번째 자리: '+x+' + '+y+' + 올림 '+c+' = '+sm+' → '+(sm%10)+' 쓰고 올림 '+Math.floor(sm/10));dig.unshift(sm%10);c=Math.floor(sm/10);}
+  if(c)dig.unshift(c);return {lines:out,ans:dig.join('')};}
+function s6draw(){var a=s6.a,b=s6.b,sc=scratch(a,b),k=s6.k,q=a+' + '+b+' =';
+  var steps=[
+   ['① 입력 분포 D에서 x를 뽑는다','<p>1~8자리 덧셈 문제 전체에서 균일하게 뽑습니다. 정답 레이블은 필요 없습니다.</p><div class="trace">x = "'+q+'"</div>'],
+   ['② 교사 템플릿 T<sub>teacher</sub>(x)','<p>풀이 과정을 쓰라는 맥락(스크래치패드 예시)을 앞에 붙입니다. 논문의 교사는 스크래치패드 예시 500개로 미세조정된 모델입니다.</p><div class="trace"><span class="m">[예시] 12 + 39 = 1번째 자리: 2 + 9 + 올림 0 = 11 → 1 쓰고 올림 1 … 답: 51\n[예시] …\n</span>'+q+'</div>'],
+   ['③ 교사가 y를 샘플링한다','<p>교사는 자릿수마다 올림을 적어 가며 답에 도달합니다.</p><div class="trace">'+sc.lines.join('\n')+'\n<span class="g">답: '+sc.ans+'</span></div>'],
+   ['④ 답 추출기 f가 풀이를 벗겨 낸다','<p>f(y)는 최종 답만 남깁니다. 이 단계가 학생을 "풀이 없이 곧바로 답하는" 모델로 만듭니다.</p><div class="trace"><span class="m" style="text-decoration:line-through">'+sc.lines.slice(0,3).join('\n')+'\n…</span>\n<span class="g">f(y) = '+sc.ans+'</span></div>'],
+   ['⑤ 학생 템플릿 T<sub>student</sub>(x) → f(y)','<p>학생은 맥락 없이 문제만 보고 답을 예측하도록, 교사 분포와의 토큰 단위 KL로 학습합니다. 이런 쌍을 수천 개 만들어 학습하면 직접 답하는 정확도가 0%에서 95%가 됩니다(교사 93%).</p><div class="trace">입력: '+q+'\n목표: <span class="g">'+sc.ans+'</span></div><p class="mini">검산: '+a+' + '+b+' = '+(a+b)+'</p>']];
+  $('#s6box').innerHTML='<h4 style="margin:14px 0 4px">'+steps[k][0]+'</h4>'+steps[k][1];
+  $('#s6nav').textContent=(k+1)+' / '+steps.length;$('#s6prev').disabled=k===0;$('#s6next').disabled=k===steps.length-1;}
+$('#s6new').addEventListener('click',s6new);
+$('#s6prev').addEventListener('click',function(){if(s6.k>0){s6.k--;s6draw();}});
+$('#s6next').addEventListener('click',function(){if(s6.k<4){s6.k++;s6draw();}});
+
+/* ══════ 7. targeted CD 시뮬레이션 ══════ */
+var S7=[];(function(){var r=mulberry(77);function gauss(){return Math.sqrt(-2*Math.log(r()+1e-12))*Math.cos(2*Math.PI*r());}
+  for(var i=0;i<300;i++){var s0=Math.min(.99,Math.max(.01,Math.pow(r(),0.8)));var gain=0.55*Math.pow(1-s0,1.3)-0.18*s0*s0+0.06*gauss();
+    S7.push([s0,Math.min(.99,Math.max(.01,s0+gain))]);}})();
+var s7m=0;
+function s7draw(){var r=setup($('#s7cv')),g=r.g,w=r.w,h=r.h,L=40,R=12,T=10,Bm=30,sz=Math.min(w-L-R,h-T-Bm),x0=L,y0=T;
+  function X(v){return x0+sz*v;}function Y(v){return y0+sz*(1-v);}
+  g.strokeStyle=cv('--grid');g.font='11px '+FONT;g.fillStyle=cv('--muted');
+  for(var t=0;t<=1.001;t+=.25){g.beginPath();g.moveTo(X(t),Y(0));g.lineTo(X(t),Y(1));g.moveTo(X(0),Y(t));g.lineTo(X(1),Y(t));g.stroke();
+    g.textAlign='center';g.textBaseline='top';g.fillText(t.toFixed(2),X(t),Y(0)+5);g.textAlign='right';g.textBaseline='middle';g.fillText(t.toFixed(2),X(0)-5,Y(t));}
+  g.strokeStyle=cv('--axis');g.setLineDash([4,3]);g.beginPath();g.moveTo(X(0),Y(0));g.lineTo(X(1),Y(1));g.stroke();g.setLineDash([]);
+  g.fillStyle=cv('--muted');g.textAlign='left';g.textBaseline='top';
+  var tx=Math.min(X(1)+10,w-110);g.fillText('가로: 원래 답 점수',tx>X(1)?tx:X(0)+6,Y(1));g.fillText('세로: 증류 출력 점수',tx>X(1)?tx:X(0)+6,Y(1)+16);
+  var sum=0,worse=0,low=0;
+  S7.forEach(function(p){var up=p[1]>=p[0],used=s7m===0?p[0]:s7m===1?p[1]:Math.max(p[0],p[1]);sum+=used;if(used<p[0]-1e-9)worse++;if(used<.3)low++;
+    var on=s7m===1||(s7m===2&&up);g.globalAlpha=s7m===0?.35:(on?.9:.18);g.fillStyle=up?cv('--s3'):cv('--s8');
+    g.beginPath();g.arc(X(p[0]),Y(p[1]),3,0,7);g.fill();});
+  g.globalAlpha=1;
+  $('#s7o1').textContent=(sum/S7.length).toFixed(3);$('#s7o2').textContent=worse+' / '+S7.length;$('#s7o3').textContent=low+'개';}
+$$('#s7mode button').forEach(function(b){b.addEventListener('click',function(){s7m=+b.dataset.m;$$('#s7mode button').forEach(function(x){x.setAttribute('aria-pressed',x===b);});s7draw();});});
+
+/* ══════ 7. GAtt 스테퍼 ══════ */
+var GI='<span class="chip tok">나폴레옹처럼 말해</span>';
+function turn(role,txt,inst,masked){return '<div class="gt'+(masked?' gmask':'')+'"><b>'+role+'</b> '+(inst?GI+' ':'')+txt+'</div>';}
+var GS=[
+ ['① 지시 없는 다회 대화','<p>보통의 다회 대화 데이터에서 시작합니다. 지시 inst를 하나 정합니다(취미, 언어, 인물 등).</p>'+turn('사용자','오늘 날씨 어때?')+turn('모델','…')+turn('사용자','점심 메뉴 추천해 줘')+turn('모델','…')+turn('사용자','주말 계획 있어?')+turn('모델','…')],
+ ['② 모든 사용자 턴에 지시를 붙인다','<p>지시를 모든 사용자 메시지 앞에 합성으로 이어 붙입니다. 지시가 매 턴 눈앞에 있으니 모델은 지시를 잊지 않습니다. 이것이 "맥락이 있는 교사"입니다.</p>'+turn('사용자','오늘 날씨 어때?',1)+turn('모델','…')+turn('사용자','점심 메뉴 추천해 줘',1)+turn('모델','…')+turn('사용자','주말 계획 있어?',1)+turn('모델','…')],
+ ['③ 최신 RLHF 모델로 답을 샘플링','<p>이 합성 대화로 답을 샘플링합니다(거절 샘플링과 비슷한 방식). 매 턴 지시를 따르는 답이 나옵니다.</p>'+turn('사용자','오늘 날씨 어때?',1)+turn('모델','"짐의 원정에 어울리는 맑은 날이로다!"')+turn('사용자','점심 메뉴 추천해 줘',1)+turn('모델','"병사는 배가 불러야 진군하는 법…"')+turn('사용자','주말 계획 있어?',1)+turn('모델','"주말에도 전략을 짜야 하노라."')],
+ ['④ 첫 턴만 남기고 지시를 지운다','<p>학습 데이터에서는 첫 사용자 턴의 지시만 남깁니다. 이제 "지시는 처음에 한 번, 행동은 끝까지"인 데이터가 됐습니다. 이것이 학생이 배울 입력입니다.</p>'+turn('사용자','오늘 날씨 어때?',1)+turn('모델','"짐의 원정에 어울리는 맑은 날이로다!"')+turn('사용자','점심 메뉴 추천해 줘')+turn('모델','"병사는 배가 불러야 진군하는 법…"')+turn('사용자','주말 계획 있어?')+turn('모델','"주말에도 전략을 짜야 하노라."')],
+ ['⑤ 이전 턴의 손실은 0','<p>앞쪽 턴의 모델 답은 지시가 붙은 입력으로 샘플링된 것이라 지운 입력과 어긋납니다. 그래서 "이전 턴의 모든 토큰(모델 답 포함)의 손실을 0으로" 둡니다. 회색이 손실 0인 부분입니다.</p>'+turn('사용자','오늘 날씨 어때?',1,1)+turn('모델','"짐의 원정에 어울리는 맑은 날이로다!"',0,1)+turn('사용자','점심 메뉴 추천해 줘',0,1)+turn('모델','"병사는 배가 불러야 진군하는 법…"',0,1)+turn('사용자','주말 계획 있어?',0,1)+turn('모델','"주말에도 전략을 짜야 하노라." <span class="tag">← 이 부분만 학습</span>')]];
+var gk=0;
+function gdraw(){$('#s7gbox').innerHTML='<h4 style="margin:14px 0 4px">'+GS[gk][0]+'</h4>'+GS[gk][1];$('#s7gnav').textContent=(gk+1)+' / '+GS.length;
+  $('#s7gprev').disabled=gk===0;$('#s7gnext').disabled=gk===GS.length-1;}
+$('#s7gprev').addEventListener('click',function(){if(gk>0){gk--;gdraw();}});
+$('#s7gnext').addEventListener('click',function(){if(gk<GS.length-1){gk++;gdraw();}});
+
+/* ══════ 퀴즈 ══════ */
+var QZ=[
+ ['맥락 증류에서 교사와 학생의 관계로 옳은 것은?',['교사는 더 큰 모델, 학생은 더 작은 모델','교사와 학생은 같은 모델에서 출발하고, 교사만 맥락 C를 본다','학생이 맥락 C를 보고 교사는 보지 않는다','교사는 사람이 쓴 모범 답안이다'],1,'Askell et al.의 식에서 교사는 처음 모델 p₀에 맥락을 붙인 p₀(X|C), 학생은 같은 모델에서 출발한 p_θ(X)입니다. 교사가 더 가진 것은 파라미터가 아니라 입력입니다.'],
+ ['Askell et al.이 HHH 프롬프트를 그냥 학습 데이터로 미세조정하지 않고 맥락 증류를 쓴 이유는?',['미세조정은 GPU가 더 많이 들어서','미세조정은 P(X) 자체를 바꾸고 작은 데이터에 과적합하지만, 프롬프팅은 P(X|C)를 묻기 때문','프롬프트에는 정답 레이블이 없어서','KL 손실이 교차 엔트로피보다 빨라서'],1,'논문은 미세조정이 모델이 기대하는 데이터 분포 P(X)를 바꾸는 반면 프롬프팅은 P(X|C)를 묻는다고 구분합니다. 맥락 증류는 큰 말뭉치를 증류 데이터로 써서 과적합 없이 조건화의 효과를 옮깁니다.'],
+ ['Askell et al.이 토큰마다 저장한 교사 정보는?',['정답 토큰 하나','어휘 전체의 확률','상위 50개 로그 확률과 인덱스 (나머지는 1칸으로 합침)','교사의 은닉 상태 벡터'],2,'52B 모델의 상위 50개 로그 확률을 저장했고, 그래서 토큰당 KL은 51칸 비교가 됩니다.'],
+ ['3절 학습기에서 "위험한 요청 빼고" 증류하면 ☆ 위험한 요청의 KL만 높게 남는 이유는?',['위험한 요청은 원래 학습이 불가능해서','학생의 용량이 부족해서','프롬프트의 효과 중 위험한 요청에서만 나타나는 부분(거절)은 그런 입력을 증류 데이터에서 본 적이 없어서','KL이 비대칭이라서'],2,'C의 효과는 증류 데이터가 덮는 입력에서 옮겨집니다. 모든 메시지에 공통인 효과(정중함)는 옮겨 가지만, 특정 입력에서만 드러나는 효과는 그 입력이 증류 데이터에 있어야 합니다.'],
+ ['교사의 최빈 답 하나만 hard label로 학습하면 생기는 일은?',['교사와 정확히 같아진다','학생이 교사보다 지나치게 확신하게 되어 분포가 어긋난다','학습이 아예 되지 않는다','학생이 더 불확실해진다'],1,'교사가 "거절 60%, 설명 22%…"를 내도 hard label은 "거절 100%"만 가르칩니다. Snell et al.이 샘플된 답을 그대로 학습하는 방식이 "logit 정보를 버린다"고 한 이유입니다.'],
+ ['Snell et al.의 8자리 덧셈 실험에서 답 추출기 f의 역할은?',['교사의 오답을 걸러 낸다','교사 출력에서 풀이 과정(스크래치패드)을 벗겨 최종 답만 남긴다','학생의 답을 채점한다','문제를 생성한다'],1,'f(y)가 풀이를 지우기 때문에 학생은 풀이 없이 곧바로 답하도록 학습합니다. 결과는 직접 답하기 정확도 0% → 95%(교사 93%).'],
+ ['Llama 2의 targeted context distillation 규칙은?',['모든 프롬프트에 안전 프리프롬프트를 붙여 증류한다','도움 요청 프롬프트에만 증류한다','증류 출력이 원래 답보다 안전 보상 모델 점수가 높을 때만 그 출력을 쓴다','사람이 증류 출력을 하나씩 검수한다'],2,'이미 좋은 답에 맥락 증류를 하면 일반론적인 우려만 늘어놓는 답이 나오기 쉬워서, 점수가 오르는 경우에만 증류 출력을 씁니다. 또 도움 요청 프롬프트에는 거짓 거절 때문에 적용하지 않았습니다.'],
+ ['Ghost Attention에서 이전 턴 토큰의 손실을 0으로 두는 이유는?',['계산을 아끼려고','이전 턴의 답은 지시가 붙은 입력으로 샘플링됐는데 학습 데이터에서는 지시를 지웠으므로 입력과 어긋나기 때문','이전 턴은 사람이 썼기 때문','지시를 잊게 만들려고'],1,'지시를 첫 턴 말고는 지웠으니, 앞 턴의 답은 지금 입력으로는 나올 수 없는 답이 됩니다. 이 불일치를 학습하지 않도록 이전 턴 손실을 0으로 둡니다.']];
+(function(){var h='',score=0,done=0;QZ.forEach(function(q,qi){h+='<div class="q"><h4>Q'+(qi+1)+'. '+q[0]+'</h4>'+q[1].map(function(o,oi){return '<label class="opt"><input type="radio" name="q'+qi+'" value="'+oi+'"><span>'+o+'</span></label>';}).join('')+'<div class="expl" id="qe'+qi+'"></div></div>';});
+  $('#quiz').innerHTML=h;
+  QZ.forEach(function(q,qi){$$('input[name=q'+qi+']').forEach(function(inp){inp.addEventListener('change',function(){
+    var opts=$$('input[name=q'+qi+']');if(opts[0].closest('.q').dataset.done)return;opts[0].closest('.q').dataset.done=1;done++;
+    var ok=+inp.value===q[2];if(ok)score++;opts.forEach(function(o){o.disabled=true;var l=o.closest('.opt');if(+o.value===q[2])l.classList.add('correct');else if(o===inp)l.classList.add('wrong');});
+    var e=$('#qe'+qi);e.textContent=(ok?'정답. ':'오답. ')+q[3];e.classList.add('show');if(!ok)e.classList.add('bad');
+    $('#qscore').textContent=done+'문제 중 '+score+'개 정답'+(done===QZ.length?' — 끝!':'');});});});})();
+
+/* ══════ 테마·초기화 ══════ */
+function drawAll(){c1draw();d3draw();d3bars();s7draw();}
+var tbtn=$('#themeBtn');
+if(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.setAttribute('data-theme','dark');
+function syncBtn(){tbtn.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'◑ 라이트':'◐ 다크';}
+tbtn.addEventListener('click',function(){var d=document.documentElement.getAttribute('data-theme')==='dark';
+  document.documentElement.setAttribute('data-theme',d?'light':'dark');cssCache={};syncBtn();drawAll();});
+syncBtn();reset();s6new();gdraw();drawAll();
+var rz,lastW=document.documentElement.clientWidth;
+window.addEventListener('resize',function(){clearTimeout(rz);rz=setTimeout(function(){var nw=document.documentElement.clientWidth;if(nw!==lastW){lastW=nw;drawAll();}},120);});
+})();
+</script>
+</body>
+</html>
