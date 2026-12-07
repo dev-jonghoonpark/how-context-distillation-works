@@ -471,7 +471,9 @@ function $$(s){return Array.prototype.slice.call(document.querySelectorAll(s));}
 var cssCache={};
 function cv(n){if(!cssCache[n])cssCache[n]=getComputedStyle(document.documentElement).getPropertyValue(n).trim();return cssCache[n];}
 /* 캔버스 버퍼는 크기가 바뀔 때만 다시 잡는다 (매번 다시 잡으면 모바일 Safari가 메모리 한도로 탭을 죽인다) */
-function setup(c){var dpr=Math.min(2,window.devicePixelRatio||1),w=c.clientWidth,h=+c.getAttribute('height'),W=Math.round(w*dpr),H=Math.round(h*dpr),g=c.getContext('2d');
+/* 논리 높이는 처음 height 속성에서 한 번만 읽어 둔다. c.height를 설정하면 height 속성도 바뀌므로, 매번 속성을 다시 읽으면 DPR≥2 화면에서 높이가 그릴 때마다 배로 커진다 */
+function setup(c){if(!c.dataset.h)c.dataset.h=c.getAttribute('height');
+  var dpr=Math.min(2,window.devicePixelRatio||1),w=c.clientWidth,h=+c.dataset.h,W=Math.round(w*dpr),H=Math.round(h*dpr),g=c.getContext('2d');
   if(c.width!==W||c.height!==H){c.width=W;c.height=H;c.style.height=h+'px';}
   g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,W,H);g.setTransform(dpr,0,0,dpr,0,0);return {g:g,w:w,h:h};}
 function fmt(n){return n.toLocaleString('ko-KR');}
